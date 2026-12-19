@@ -1,0 +1,37 @@
+name: Rust
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  workspace:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - name: Check headless Linux dependencies and executable
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked -p rimcong-cli
+          cargo tree --locked -p rimcong-cli -e normal,build --prefix none > deps.txt
+          readelf -d target/debug/rimcong > dynamic.txt
+          if grep -Ei '^(gtk4|gdk4|nsh-platform-)|lib(gtk|gdk)-' deps.txt dynamic.txt; then exit 1; fi
+          env -u DISPLAY -u WAYLAND_DISPLAY target/debug/rimcong --json instance discover | python3 -m json.tool
+          python3 apps/rimcong-cli/tests/terminal.py target/debug/rimcong
+      - run: cargo check --locked --workspace
+      - run: cargo test --locked --workspace
+      - if: runner.os != 'Windows'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - if: runner.os == 'macOS'
+        run: cargo check --locked -p rimcong-desktop --features gui
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev pkg-config
+          cargo check --locked -p rimcong-desktop --features gui

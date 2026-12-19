@@ -1,0 +1,22 @@
+[package]
+name = "rimcong-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rimcong-domain.workspace = true
+rimcong-storage.workspace = true
+rimcong-rules.workspace = true
+rimcong-rimworld.workspace = true
+rimcong-nshm.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml = "1"
+
+[dev-dependencies]
+tempfile.workspace = true

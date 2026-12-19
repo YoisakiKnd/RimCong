@@ -1,0 +1,18 @@
+[package]
+name = "rimcong-rimworld"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rimcong-domain.workspace = true
+anyhow.workspace = true
+rayon.workspace = true
+quick-xml.workspace = true
+roxmltree.workspace = true
+blake3.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

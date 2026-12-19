@@ -1,0 +1,9 @@
+{
+  "name": "RimCong",
+  "id": "org.rimcong.desktop",
+  "version": "0.1.0",
+  "build": 1,
+  "tui": { "pointsPerCell": "8x16" },
+  "rust": "apps/rimcong-desktop",
+  "root": "App"
+}
