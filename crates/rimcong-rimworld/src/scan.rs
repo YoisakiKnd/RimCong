@@ -39,6 +39,9 @@ pub fn major_minor(version: &str) -> String {
         .join(".")
 }
 
+pub fn inspect_local(path: PathBuf, version: &str) -> Result<ModRecord> {
+    Ok(read_mod(path, Source::Local, version, &Cache::default())?.1)
+}
 fn read_mod(
     path: PathBuf,
     source: Source,
@@ -57,7 +60,7 @@ fn read_mod(
         .map(fs::read_to_string)
         .transpose()?;
     let mut hash = blake3::Hasher::new();
-    hash.update(b"v2")
+    hash.update(b"v3")
         .update(&published_file_id.unwrap_or_default().to_le_bytes());
     hash.update(version.as_bytes())
         .update(&[0])
@@ -67,7 +70,9 @@ fn read_mod(
         hash.update(f.as_bytes());
     }
     let fingerprint = hash.finalize().to_string();
-    let preview = find(&about, "Preview.png");
+    let preview = ["Preview.png", "Preview.jpg", "Preview.jpeg", "Preview.webp"]
+        .iter()
+        .find_map(|filename| find(&about, filename));
     if let Some((key, record)) = cache.get(&path)
         && *key == fingerprint
         && record.source == source
@@ -77,7 +82,10 @@ fn read_mod(
     }
     let doc = Document::parse(xml)?;
     let root = doc.root_element();
-    ensure!(root.has_tag_name("ModMetaData"), "expected ModMetaData");
+    ensure!(
+        root.tag_name().name().eq_ignore_ascii_case("ModMetaData"),
+        "expected ModMetaData"
+    );
     let tag = format!("v{version}");
     let read = |key: &str| -> Result<Vec<PackageId>> {
         let by_version = child(root, &format!("{key}ByVersion")).and_then(|x| child(x, &tag));
@@ -108,6 +116,7 @@ fn read_mod(
     let record = ModRecord {
         id: id(field(root, "packageId"))?,
         name: field(root, "name"),
+        description: field(root, "description").chars().take(12000).collect(),
         author: match list(root, "authors") {
             v if !v.is_empty() => v.join(", "),
             _ => field(root, "author"),

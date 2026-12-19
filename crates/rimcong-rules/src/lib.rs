@@ -13,6 +13,9 @@ pub struct Rules {
     warnings: Vec<String>,
 }
 impl Rules {
+    pub fn edges(&self) -> &[(PackageId, PackageId)] {
+        &self.edges
+    }
     pub fn parse(text: &str) -> Result<Self> {
         let root: Value = serde_json::from_str(text)?;
         let mut out = Self::default();
@@ -81,6 +84,17 @@ pub fn sort(
     version: &str,
     community: &Rules,
     user: &Rules,
+) -> Report {
+    sort_linked(mods, active, version, community, user, &[])
+}
+/// Collapse each enabled chain into a single scheduling unit, retaining all cross-chain constraints.
+pub fn sort_linked(
+    mods: &[ModRecord],
+    active: &[PackageId],
+    version: &str,
+    community: &Rules,
+    user: &Rules,
+    links: &[Vec<PackageId>],
 ) -> Report {
     let mut report = Report::default();
     let mut catalog = HashMap::new();
@@ -176,6 +190,12 @@ pub fn sort(
     let mut degree = vec![0; active.len()];
     for (&(a, b), &origin) in &edges {
         if edges.get(&(b, a)).is_some_and(|rev| *rev > origin) {
+            if catalog[&active[b]].requires.contains(&active[a]) {
+                report.warnings.push(format!(
+                    "规则覆盖显式依赖 · {} 需要先加载 {}",
+                    active[b], active[a]
+                ));
+            }
             report
                 .explanation
                 .push(format!("忽略 {} → {} ({origin:?})", active[a], active[b]));
@@ -186,6 +206,105 @@ pub fn sort(
             .push(format!("{} → {} ({origin:?})", active[a], active[b]));
         graph.add_edge(nodes[a], nodes[b], origin);
         degree[b] += 1;
+    }
+    // An ordinary mod required before Core must not strand Core behind unrelated mods.
+    // Propagate Core's priority only along retained constraints, without adding edges.
+    if let Some(core) = active
+        .iter()
+        .position(|id| id.as_str() == "ludeon.rimworld")
+    {
+        let mut walk = petgraph::visit::Dfs::new(petgraph::visit::Reversed(&graph), nodes[core]);
+        while let Some(node) = walk.next(petgraph::visit::Reversed(&graph)) {
+            priority[node.index()].0 = priority[node.index()].0.min(priority[core].0);
+        }
+    }
+    if !links.is_empty() {
+        let mut groups = Vec::new();
+        let mut membership = vec![None; active.len()];
+        for link in links {
+            let members: Vec<_> = link
+                .iter()
+                .filter_map(|id| indexes.get(id).copied())
+                .collect();
+            if members.len() < 2 {
+                continue;
+            }
+            for (pos, &i) in members.iter().enumerate() {
+                if membership[i].replace((groups.len(), pos)).is_some() {
+                    report.blocked = true;
+                    report.warnings.push(format!("联锁重复 · {}", active[i]));
+                }
+            }
+            report.explanation.push(format!(
+                "联锁 · {}",
+                members
+                    .iter()
+                    .map(|&i| active[i].as_str())
+                    .collect::<Vec<_>>()
+                    .join(" → ")
+            ));
+            groups.push(members);
+        }
+        for (i, slot) in membership.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = Some((groups.len(), 0));
+                groups.push(vec![i]);
+            }
+        }
+        let mut deps = vec![BTreeSet::new(); groups.len()];
+        let mut incoming = vec![0; groups.len()];
+        for (i, node) in nodes.iter().enumerate() {
+            let (a, x) = membership[i].unwrap();
+            for next in graph.neighbors(*node) {
+                let j = next.index();
+                let (b, y) = membership[j].unwrap();
+                if a == b {
+                    if x >= y {
+                        report.blocked = true;
+                        report.warnings.push(format!(
+                            "联锁顺序与规则冲突 · {} → {}",
+                            active[i], active[j]
+                        ));
+                    }
+                } else if deps[a].insert(b) {
+                    incoming[b] += 1;
+                }
+            }
+        }
+        let key = |g: usize| (groups[g].iter().map(|&i| &priority[i]).min().unwrap(), g);
+        let mut available: BTreeSet<_> = (0..groups.len())
+            .filter(|&g| incoming[g] == 0)
+            .map(key)
+            .collect();
+        while let Some((_, g)) = available.pop_first() {
+            report
+                .ordered
+                .extend(groups[g].iter().map(|&i| active[i].clone()));
+            for &dest in &deps[g] {
+                incoming[dest] -= 1;
+                if incoming[dest] == 0 {
+                    available.insert(key(dest));
+                }
+            }
+        }
+        if report.ordered.len() != active.len() {
+            report.blocked = true;
+            report.warnings.push(format!(
+                "联锁或依赖形成循环，无法排入 · {}",
+                groups
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| incoming[*i] > 0)
+                    .map(|(_, g)| active[g[0]].as_str())
+                    .take(8)
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            ));
+        }
+        if report.blocked {
+            report.ordered = active.to_vec();
+        }
+        return report;
     }
     let mut ready: BTreeSet<_> = priority.iter().filter(|p| degree[p.4] == 0).collect();
     while let Some(p) = ready.pop_first() {

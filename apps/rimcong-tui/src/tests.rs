@@ -20,7 +20,7 @@ fn screen(app: &Workspace, width: u16, height: u16) -> String {
 }
 #[test]
 fn chinese_search_and_responsive_panels() {
-    let mut app = Workspace::new(None, false).unwrap();
+    let mut app = Workspace::new(None, false, false).unwrap();
     for k in [Char('/'), Char('医'), Char('疗'), Enter] {
         press(&mut app, k);
     }
@@ -45,8 +45,20 @@ fn chinese_search_and_responsive_panels() {
     assert!(screen(&app, 80, 24).contains("demo.mod1050"));
 }
 #[test]
+fn short_inactive_list_leaves_room_for_load_order() {
+    let mut app = Workspace::new(None, true, false).unwrap();
+    app.rows[0].truncate(2);
+    app.rows[1].truncate(131);
+    for width in [80, 120] {
+        let rendered = screen(&app, width, 24);
+        assert!(rendered.lines().nth(1).unwrap().contains("未启用·2"));
+        assert!(rendered.lines().nth(5).unwrap().contains("已启用·131"));
+        assert!(rendered.contains("demo.mod0013"));
+    }
+}
+#[test]
 fn keyboard_edit_profiles_and_discard() {
-    let mut app = Workspace::new(None, true).unwrap();
+    let mut app = Workspace::new(None, true, false).unwrap();
     let old = app.session.active.clone();
     for k in [Tab, Char('j'), Up, Char('J')] {
         press(&mut app, k);

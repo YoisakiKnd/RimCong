@@ -3,7 +3,7 @@ resolver = "3"
 members = ["apps/*", "crates/*", "ext/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -15,9 +15,6 @@ rimcong-rimworld = { path = "crates/rimcong-rimworld" }
 rimcong-rules = { path = "crates/rimcong-rules" }
 rimcong-storage = { path = "crates/rimcong-storage" }
 rimcong-service = { path = "crates/rimcong-service" }
-rimcong-diag = { path = "crates/rimcong-diag" }
-rimcong-sync = { path = "crates/rimcong-sync" }
-rimcong-l10n = { path = "crates/rimcong-l10n" }
 rimcong-nshm = { path = "ext/rimcong-nshm" }
 anyhow = "1"
 blake3 = "1"
@@ -33,7 +30,6 @@ serde_json = "1"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 nsh-core = "=0.10.1"
-nsh-base = "=0.10.1"
 
 [profile.dev]
 debug = 0

@@ -162,6 +162,10 @@ pub fn doctor(o: &Options) -> Result<Output> {
         out.warnings.push(format!("ModsConfig.xml · {e}"));
         out.code = 1
     }
+    if let Err(e) = svc::linux::save_directory(&i) {
+        out.code = 1;
+        out.warnings.push(e.to_string());
+    }
     if !writable || !directory_writable {
         out.warnings.push("游戏配置或目录不可写".into())
     }

@@ -1,6 +1,29 @@
-# RimCong v0.1
+# RimCong v0.3.0
 
-用 Rust 管理 RimWorld 模组、排序、方案和存档清单。`rimcong` 同时提供 CLI 和键盘 TUI。桌面端使用 Native Shell 0.10.1。Linux 真机验收仍待完成。
+用 Rust 管理 RimWorld 模组、排序、方案和存档清单。`rimcong` 同时提供 CLI 和键盘 TUI。桌面端使用 Native Shell 0.10.1。Linux 桌面已在 Fedora 45 测试，实际启动游戏读取独立数据目录仍待验证。
+
+## Linux 桌面版
+
+0.3.0 对照 [RimCrow](https://github.com/Inky-Feather/RimCrow) 增加以下工作流。
+
+- **模组库** 支持 Ctrl 多选、Shift 连选、双击启停。筛选面板可全选结果、切换显示顺序、查找暂存项、联锁和禁用项。标注支持别名、分组、标签、颜色和备注。联锁按选中顺序参与自动排序。暂存仅保留至重扫或退出。禁用限制当前实例内的启用和保存，不会修改游戏可见的文件。
+- **方案** 可从剪贴板预览 RC、RMM1 码，或选择 XML、RML、JSON、TXT 和 RWS 文件。预览后点返回，再选择应用或另存。也可复制分享码，导出当前清单或 Markdown 推荐列表。
+- **诊断** 增加本地日志聚合和贴图统计。转换需要 `todds`，会在共享的模组目录中生成 DDS。请先检查范围。
+- **工坊** 支持公开合集解析、公开 GitHub / GitLab 仓库快照和 HTTPS ZIP 或本地 ZIP。联网使用 `curl`，解包需要 `python3`。只安装包含单个模组的可信压缩包。安装直接写入共享的游戏 `Mods` 目录，重新扫描后生效。
+
+Fedora 45 x86_64 可安装本地 RPM 后从应用列表启动 RimCong。解压版进入目录后运行 `./rimcong-desktop`，演示模式使用 `RIMCONG_DEMO=1 ./rimcong-desktop`。同目录下的 `./rimcong` 提供 CLI 和 TUI。解压版依赖系统 GTK4 与 glibc，建议在构建发行版上运行。
+
+0.2.0 新增规则、备份、工坊和设置页面，支持筛选后批量编辑、收藏、前置依赖补齐、查看差异和 50 步撤销。方案支持 JSON 导入导出、对比和删除。规则、收藏和偏好会直接保存到实例。恢复备份会立即替换配置，要求没有未保存的编辑。Ctrl+S 保存，Ctrl+R 重扫，Esc 返回或取消。
+
+工坊可打开 Steam 官方页面。可选的 `steamcmd` 从 PATH 读取，接受 1 至 50 个数字 ID，使用匿名登录下载到 SteamCMD 自己的库。是否允许匿名下载取决于 Steam，下载完成后需要核对任务结果和实例的工坊路径。
+
+0.1.3 桌面模组库按启用状态筛选，保留加载序号，拖动已启用项调整顺序。小于 740 像素宽时点选模组进入详情。方案、存档和诊断各有单独页面。TUI 会在两栏数量悬殊时上下排列，Tab 切栏，按 ? 查看快捷键。
+
+0.1.2 增加 Linux 原生 `RimWorld` 程序识别，合并 Steam 目录别名，跳过原生安装的空 Proton 前缀，兼容 `modMetaData` 标签。排序优先完成 Core 的前置链。桌面显示配置文件路径和未保存标记，有编辑时重扫需再次确认。
+
+0.1.1 修复了 TUI 严格模式和复合命令写入问题。`tui --strict` 遇到告警会拒绝保存。反向规则覆盖显式依赖会告警。启动前会检查配置是否对应数据目录里的 `Config/ModsConfig.xml`。离线编辑仍允许指定其他路径。方案和 XML 分开持久化，断电或提交失败时请核对备份与方案。规则导入会在两份文件写入前检查目标，后续写入失败时尝试恢复。
+
+在 Fedora 上可用 `bash packaging/linux/build.sh` 生成压缩包和 RPM，另需 Python 3、rpmbuild 和 desktop-file-utils。设置 `RIMCONG_SIGN_KEY` 为签名密钥指纹并安装 `rpmsign` 后，构建脚本会在计算校验和前签署 RPM。
 
 ## 构建和试用
 
@@ -80,6 +103,6 @@ rimcong launch --dry-run --launcher direct --wrapper gamemoderun --wrapper mango
 
 ## NSH 桌面
 
-Linux GUI 另需 GTK 4.14+ 开发包和 pkg-config，例如 Ubuntu 24.04 上的 `libgtk-4-dev` 和 `pkg-config`。直接使用 `RIMCONG_DEMO=1 cargo run --locked -p rimcong-desktop --features gui`，或安装 [NSH CLI 0.10.1](https://nsh.dev/docs/installation) 运行 `nsh run --target linux` 或 `nsh run --target macos`。桌面支持点击、拖动调序和方案操作，重扫会放弃编辑。可指定 `RIMCONG_INSTANCE`，或用 `RIMCONG_ROOT`、`RIMCONG_CONFIG` 和可选 `RIMCONG_WORKSHOP`。无安装及默认实例时提供 2,000 项演示数据。
+Linux GUI 另需 GTK 4.14+ 开发包和 pkg-config，例如 Ubuntu 24.04 上的 `libgtk-4-dev` 和 `pkg-config`。直接使用 `RIMCONG_DEMO=1 cargo run --locked -p rimcong-desktop --features gui`，或安装 [NSH CLI 0.10.1](https://nsh.dev/docs/installation) 运行 `nsh run --target linux` 或 `nsh run --target macos`。桌面支持点击、拖动调序和方案操作，有未保存修改时重扫和关闭窗口会要求确认。可指定 `RIMCONG_INSTANCE`，或用 `RIMCONG_ROOT`、`RIMCONG_CONFIG` 和可选 `RIMCONG_WORKSHOP`。无安装及默认实例时提供 2,000 项演示数据。
 
 [工程决策与验证](docs/decisions.md) · [MIT](LICENSE) · [第三方说明](THIRD_PARTY_NOTICES.md)

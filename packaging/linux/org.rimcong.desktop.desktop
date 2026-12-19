@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RimCong
+Comment=Manage RimWorld mods and load orders
+Comment[zh_CN]=管理 RimWorld 模组、排序与方案
+Exec=rimcong-desktop
+Icon=org.rimcong.desktop
+Terminal=false
+Categories=Game;
+StartupNotify=true

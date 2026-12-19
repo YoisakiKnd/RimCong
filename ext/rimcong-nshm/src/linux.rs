@@ -10,7 +10,7 @@ fn resolve(dir: &Path, rel: &str) -> PathBuf {
     })
 }
 pub fn binary(root: &Path) -> Option<PathBuf> {
-    ["RimWorldLinux", "run_rimworld.sh"]
+    ["RimWorld", "RimWorldLinux", "run_rimworld.sh"]
         .into_iter()
         .filter_map(|n| find(root, n))
         .find(|p| p.is_file())
@@ -52,7 +52,13 @@ pub fn discover(home: &Path, xdg: &Path) -> Vec<InstanceConfig> {
     let mut found = vec![];
     for (steam, flatpak) in steam_roots(home) {
         let libs = libraries(&steam);
-        let apps: Vec<_> = libs.iter().map(|lib| resolve(lib, "steamapps")).collect();
+        let apps: Vec<_> = libs
+            .iter()
+            .map(|lib| {
+                let apps = resolve(lib, "steamapps");
+                apps.canonicalize().unwrap_or(apps)
+            })
+            .collect();
         for library in &apps {
             let root = resolve(library, "common/RimWorld");
             let Ok(root) = root.canonicalize() else {
@@ -114,28 +120,43 @@ pub fn discover(home: &Path, xdg: &Path) -> Vec<InstanceConfig> {
                 );
             }
             if prefix.is_dir() {
-                register(
-                    resolve(
-                        &prefix,
-                        &format!("drive_c/users/steamuser/AppData/LocalLow/{GAME_DATA}"),
-                    ),
-                    Platform::LinuxProton,
-                    launcher,
+                let proton = resolve(
+                    &prefix,
+                    &format!("drive_c/users/steamuser/AppData/LocalLow/{GAME_DATA}"),
                 );
+                // Steam may have created an unused prefix for a native installation.
+                if exe.is_none() || proton.is_dir() || find(&root, "RimWorldWin64.exe").is_some() {
+                    register(proton, Platform::LinuxProton, launcher);
+                }
             }
         }
     }
     found
 }
 
-/// A wrapper and every argument are separate argv entries, never shell text.
-pub fn launch(i: &InstanceConfig, args: &[String]) -> Result<Command> {
+/// Check the game-visible layout without restricting offline configuration editing.
+pub fn save_directory(i: &InstanceConfig) -> Result<PathBuf> {
     let dir = i
         .config
         .parent()
         .and_then(Path::parent)
         .context("missing save directory")?;
-    let dir = std::path::absolute(dir)?;
+    let expected = resolve(dir, "Config/ModsConfig.xml");
+    ensure!(
+        expected == i.config
+            || expected
+                .canonicalize()
+                .is_ok_and(|p| i.config.canonicalize().is_ok_and(|actual| actual == p)),
+        "启动配置路径不一致 · 编辑 {} · 游戏读取 {}",
+        i.config.display(),
+        expected.display()
+    );
+    Ok(std::path::absolute(dir)?)
+}
+
+/// A wrapper and every argument are separate argv entries, never shell text.
+pub fn launch(i: &InstanceConfig, args: &[String]) -> Result<Command> {
+    let dir = save_directory(i)?;
     ensure!(
         !args
             .iter()

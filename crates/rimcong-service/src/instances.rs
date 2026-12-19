@@ -81,6 +81,10 @@ pub fn backups(i: &InstanceConfig) -> Result<Vec<String>> {
 }
 pub fn restore(i: &InstanceConfig, id: &str) -> Result<()> {
     let original = optional_read(&i.config)?;
+    let xml = backup_xml(i, id)?;
+    save_document(&i.config, original.as_deref(), xml.as_bytes())
+}
+pub(crate) fn backup_xml(i: &InstanceConfig, id: &str) -> Result<String> {
     let files = backup_files(&i.config)?;
     let path = files
         .iter()
@@ -101,5 +105,5 @@ pub fn restore(i: &InstanceConfig, id: &str) -> Result<()> {
             .any(|id| id.as_str() == "ludeon.rimworld"),
         "backup missing Core"
     );
-    save_document(&i.config, original.as_deref(), xml.as_bytes())
+    Ok(xml)
 }

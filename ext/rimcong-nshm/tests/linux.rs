@@ -29,7 +29,10 @@ fn libraries_native_proton_and_wrapper() {
         xdg.join("unity3d/Ludeon Studios/RimWorld by Ludeon Studios/config/modsconfig.xml");
     touch(&config);
     let prefix = apps.join("compatdata/294100/pfx");
-    fs::create_dir_all(&prefix).unwrap();
+    fs::create_dir_all(prefix.join(
+        "drive_c/users/steamuser/AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios",
+    ))
+    .unwrap();
     let all = discover(home, &xdg);
     assert_eq!(all.len(), 2);
     let mut native = all[0].clone();
@@ -61,6 +64,30 @@ fn libraries_native_proton_and_wrapper() {
             .to_string_lossy()
             .starts_with("-savedatafolder=Z:")
     );
+}
+#[cfg(unix)]
+#[test]
+fn native_17_ignores_empty_prefix_and_steam_aliases() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path();
+    let steam = home.join(".local/share/Steam");
+    let apps = steam.join("steamapps");
+    let exe = apps.join("common/RimWorld/RimWorld");
+    touch(&exe);
+    fs::create_dir_all(apps.join("compatdata/294100/pfx")).unwrap();
+    fs::create_dir_all(home.join(".steam")).unwrap();
+    std::os::unix::fs::symlink(&steam, home.join(".steam/steam")).unwrap();
+    let all = discover(home, &home.join(".config"));
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].launcher, Launcher::Direct);
+    assert_eq!(
+        all[0].executable.as_ref().unwrap(),
+        &exe.canonicalize().unwrap()
+    );
+    fs::remove_file(exe).unwrap();
+    let all = discover(home, &home.join(".config"));
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].platform, Platform::LinuxProton);
 }
 #[test]
 fn flatpak_and_invalid_vdf() {

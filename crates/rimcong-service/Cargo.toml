@@ -18,5 +18,9 @@ serde.workspace = true
 serde_json.workspace = true
 toml = "1"
 
-[dev-dependencies]
 tempfile.workspace = true
+base64 = "0.23"
+flate2 = "1"
+crc32fast = "1"
+roxmltree.workspace = true
+rimcong-diag = { path = "../rimcong-diag" }

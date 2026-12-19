@@ -34,7 +34,7 @@ fn preview(
         data["cycles"] = json!(report.cycles)
     }
     if write {
-        s.save().context(Conflict)?
+        s.save_checked(strict).context(Conflict)?
     }
     Ok(Output {
         data,
@@ -166,27 +166,34 @@ pub fn execute(i: InstanceConfig, cmd: Action, strict: bool) -> Result<Output> {
             if sort {
                 s.active = s.report().ordered
             }
+            let matches = search.map(|q| s.search(&q)).transpose()?;
+            if let Some(name) = &profile {
+                ensure!(!name.trim().is_empty(), "empty profile name");
+            }
             let mut out = preview(
                 &mut s,
                 &before,
                 &WriteOptions {
-                    write,
-                    dry_run: !write,
+                    write: false,
+                    dry_run: true,
                 },
                 false,
                 strict,
             )?;
-            if let Some(name) = profile
-                && !out.blocked
-                && (!strict || out.warnings.is_empty())
-            {
-                s.save_profile(&name)?
+            if !out.blocked && (!strict || out.warnings.is_empty()) {
+                if write {
+                    s.save_with_profile(strict, profile.as_deref())
+                        .context(Conflict)?;
+                    out.data["written"] = json!(true);
+                } else if let Some(name) = profile {
+                    s.save_profile(&name)?;
+                }
             }
             out.data["scan_ms"] = json!(ms);
             out.data["cache_hits"] = json!(s.hits);
             out.data["mods"] = json!(s.mods.len());
-            if let Some(q) = search {
-                out.data["matches"] = json!(s.search(&q)?)
+            if let Some(ids) = matches {
+                out.data["matches"] = json!(ids)
             }
             return Ok(out);
         }

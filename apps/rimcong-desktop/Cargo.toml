@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-gui = ["dep:nsh-platform-linux", "dep:nsh-platform-macos", "dep:nsh-platform-windows"]
+gui = ["dep:env_logger", "dep:nsh-platform-linux", "dep:nsh-platform-macos", "dep:nsh-platform-windows"]
 
 [[bin]]
 name = "rimcong-desktop"
@@ -16,10 +16,10 @@ required-features = ["gui"]
 
 [dependencies]
 nsh-core.workspace = true
-nsh-base.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rimcong-service.workspace = true
 rimcong-domain.workspace = true
-env_logger = "0.11"
+env_logger = { version = "0.11", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { optional = true, version = "0.10.1", default-features = false, features = ["svg", "net"] }

@@ -44,9 +44,10 @@ struct Workspace {
     scroll: u16,
     status: String,
     color: bool,
+    strict: bool,
 }
 impl Workspace {
-    fn new(i: Option<InstanceConfig>, color: bool) -> Result<Self> {
+    fn new(i: Option<InstanceConfig>, color: bool, strict: bool) -> Result<Self> {
         let session = if let Some(i) = i {
             Session::open(i)?
         } else {
@@ -69,6 +70,7 @@ impl Workspace {
             scroll: 0,
             status: "按 ? 查看快捷键".into(),
             color,
+            strict,
         };
         app.names = app
             .session
@@ -141,7 +143,7 @@ impl Workspace {
             self.mode = Mode::Browse;
             self.status = "演示模式保留内存方案".into()
         } else {
-            *self = Self::new(self.session.instance.clone(), self.color)?;
+            *self = Self::new(self.session.instance.clone(), self.color, self.strict)?;
         }
         Ok(())
     }
@@ -318,7 +320,7 @@ impl Workspace {
                 Char('p') => self.switch_profile()?,
                 Char('e') => self.prompt(Mode::Extract),
                 Char('w') => {
-                    self.session.save()?;
+                    self.session.save_checked(self.strict)?;
                     self.original = self.session.active.clone();
                     self.status = "已保存 ModsConfig.xml".into()
                 }
@@ -336,10 +338,11 @@ impl Workspace {
         Ok(false)
     }
 }
-pub fn run(instance: Option<InstanceConfig>, no_color: bool) -> Result<()> {
+pub fn run(instance: Option<InstanceConfig>, no_color: bool, strict: bool) -> Result<()> {
     let mut app = Workspace::new(
         instance,
         !no_color && std::env::var_os("NO_COLOR").is_none(),
+        strict,
     )?;
     let mut terminal = ratatui::try_init()?;
     let result = (|| -> Result<()> {

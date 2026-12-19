@@ -1,5 +1,5 @@
 use super::*;
-use rimcong_storage::save_document;
+use rimcong_storage::{DocumentEdit, save_document, save_documents};
 use serde_json::{Value, json};
 
 impl Session {
@@ -66,6 +66,7 @@ impl Session {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
 pub enum RuleChange {
     Before,
     After,
@@ -147,19 +148,21 @@ pub fn edit_rule(
 }
 pub fn import_rules(i: &InstanceConfig, dir: &Path) -> Result<Vec<String>> {
     let mut updates = vec![];
+    let mut names = vec![];
     for name in ["communityRules.json", "userRules.json"] {
         if let Some(p) = find(dir, name) {
             let text = fs::read_to_string(p)?;
             Rules::parse(&text)?;
             let path = rule_path(i, name)?;
-            updates.push((name, optional_read(&path)?, path, text));
+            updates.push(DocumentEdit {
+                original: optional_read(&path)?,
+                path,
+                contents: text.into_bytes(),
+            });
+            names.push(name.to_owned());
         }
     }
     ensure!(!updates.is_empty(), "no rules found");
-    let mut names = vec![];
-    for (name, old, path, text) in updates {
-        save_document(&path, old.as_deref(), text.as_bytes())?;
-        names.push(name.to_string());
-    }
+    save_documents(&rule_path(i, "")?, &updates)?;
     Ok(names)
 }

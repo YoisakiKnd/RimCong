@@ -16,6 +16,9 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.execute_batch("CREATE TABLE IF NOT EXISTS mods(path TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, json TEXT NOT NULL);
  CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id,name,author);
+ CREATE TABLE IF NOT EXISTS desktop_settings(id INTEGER PRIMARY KEY CHECK(id=1),strict_save INTEGER NOT NULL,dense INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS organization(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS favorites(id TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, json TEXT NOT NULL);")?;
         Ok(Self(conn))
     }
@@ -62,13 +65,66 @@ impl Store {
             .map(|v| PackageId::try_from(v?).map_err(anyhow::Error::msg))
             .collect()
     }
-    pub fn save_profile(&self, name: &str, profile: &Profile) -> Result<()> {
-        ensure!(!name.trim().is_empty(), "empty profile name");
+    pub fn organization(&self) -> Result<String> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .0
+            .query_row("SELECT json FROM organization WHERE id=1", [], |r| r.get(0))
+            .optional()?
+            .unwrap_or_else(|| "{}".into()))
+    }
+    pub fn save_organization(&self, json: &str) -> Result<()> {
+        self.0
+            .execute("INSERT OR REPLACE INTO organization VALUES(1,?)", [json])?;
+        Ok(())
+    }
+    pub fn desktop_settings(&self) -> Result<(bool, bool)> {
+        use rusqlite::OptionalExtension;
+        Ok(self
+            .0
+            .query_row(
+                "SELECT strict_save,dense FROM desktop_settings WHERE id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+    pub fn save_desktop_settings(&self, strict: bool, dense: bool) -> Result<()> {
         self.0.execute(
+            "INSERT OR REPLACE INTO desktop_settings VALUES(1,?,?)",
+            params![strict, dense],
+        )?;
+        Ok(())
+    }
+    pub fn favorites(&self) -> Result<std::collections::HashSet<PackageId>> {
+        let mut stmt = self.0.prepare("SELECT id FROM favorites")?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?
+            .map(|v| PackageId::try_from(v?).map_err(anyhow::Error::msg))
+            .collect()
+    }
+    pub fn toggle_favorite(&self, id: &PackageId) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        if tx.execute("DELETE FROM favorites WHERE id=?", [id.as_str()])? == 0 {
+            tx.execute("INSERT INTO favorites VALUES(?)", [id.as_str()])?;
+        }
+        Ok(tx.commit()?)
+    }
+    pub fn save_profile(&self, name: &str, profile: &Profile) -> Result<()> {
+        Ok(self.stage_profile(name, profile)?.commit()?)
+    }
+    pub fn stage_profile(
+        &self,
+        name: &str,
+        profile: &Profile,
+    ) -> Result<rusqlite::Transaction<'_>> {
+        ensure!(!name.trim().is_empty(), "empty profile name");
+        let tx = self.0.unchecked_transaction()?;
+        tx.execute(
             "INSERT OR REPLACE INTO profiles VALUES(?,?)",
             params![name, serde_json::to_string(profile)?],
         )?;
-        Ok(())
+        Ok(tx)
     }
     pub fn profile(&self, name: &str) -> Result<Profile> {
         let json: String =
@@ -107,9 +163,7 @@ fn sync_dir(_dir: &Path) -> Result<()> {
     File::open(_dir)?.sync_all()?;
     Ok(())
 }
-/// Compare against the original scan and serialize writers before replacing the file.
-pub fn atomic_write(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<()> {
-    let dir = path.parent().context("no parent")?;
+fn lock_directory(dir: &Path) -> Result<File> {
     let backups = dir.join(".rimcong/backups");
     fs::create_dir_all(&backups)?;
     let lock = File::options()
@@ -119,6 +173,20 @@ pub fn atomic_write(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<()> {
         .write(true)
         .open(backups.join("write.lock"))?;
     lock.try_lock().context("another save in progress")?;
+    Ok(lock)
+}
+/// Compare against the original scan and serialize writers before replacing the file.
+pub fn atomic_write(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<()> {
+    let dir = path.parent().context("no parent")?;
+    let _lock = lock_directory(dir)?;
+    replace_locked(path, expected, bytes)
+}
+fn replace_locked(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<()> {
+    write_locked(path, expected, bytes, &mut false)
+}
+fn write_locked(path: &Path, expected: &[u8], bytes: &[u8], committed: &mut bool) -> Result<()> {
+    let dir = path.parent().context("no parent")?;
+    let backups = dir.join(".rimcong/backups");
     ensure!(path.symlink_metadata()?.is_file(), "expected regular file");
     ensure!(
         fs::read(path)? == expected,
@@ -142,9 +210,15 @@ pub fn atomic_write(path: &Path, expected: &[u8], bytes: &[u8]) -> Result<()> {
         "configuration changed during save"
     );
     temp.persist(path)?;
-    sync_dir(dir)?;
-    for old in backup_files(path)?.into_iter().skip(20) {
-        fs::remove_file(old)?;
+    *committed = true;
+    let committed = || format!("{} 已写入，备份编号 {stamp:032}", path.display());
+    sync_dir(dir).with_context(committed)?;
+    for old in backup_files(path)
+        .with_context(committed)?
+        .into_iter()
+        .skip(20)
+    {
+        fs::remove_file(old).with_context(committed)?;
     }
     Ok(())
 }
@@ -187,13 +261,103 @@ pub fn save_document(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> Resu
         parent
     };
     fs::create_dir_all(dir)?;
+    create_document(dir, path, bytes, &mut false)
+}
+fn create_document(dir: &Path, path: &Path, bytes: &[u8], committed: &mut bool) -> Result<()> {
     durable_temp(dir, bytes)?.persist_noclobber(path)?;
-    sync_dir(dir)
+    *committed = true;
+    sync_dir(dir).with_context(|| format!("{} 已写入，目录同步失败", path.display()))
+}
+
+/// Rule imports share one directory lock. Revert earlier writes on a later failure,
+/// but never replace bytes that another program has subsequently edited.
+pub struct DocumentEdit {
+    pub path: PathBuf,
+    pub original: Option<Vec<u8>>,
+    pub contents: Vec<u8>,
+}
+impl DocumentEdit {
+    fn revert(&self) -> Result<()> {
+        if let Some(old) = &self.original {
+            return replace_locked(&self.path, &self.contents, old);
+        }
+        ensure!(
+            self.path.symlink_metadata()?.is_file() && fs::read(&self.path)? == self.contents,
+            "document changed during import"
+        );
+        fs::remove_file(&self.path)?;
+        sync_dir(self.path.parent().context("no parent")?)
+    }
+}
+pub fn save_documents(dir: &Path, edits: &[DocumentEdit]) -> Result<()> {
+    let _lock = lock_directory(dir)?;
+    for edit in edits {
+        ensure!(
+            edit.path.parent() == Some(dir),
+            "unexpected document directory"
+        );
+        if let Some(old) = &edit.original {
+            ensure!(
+                edit.path.symlink_metadata()?.is_file() && fs::read(&edit.path)? == *old,
+                "invalid or modified target {}",
+                edit.path.display()
+            );
+        } else {
+            ensure!(
+                edit.path
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                "target exists {}",
+                edit.path.display()
+            );
+        }
+    }
+    for (index, edit) in edits.iter().enumerate() {
+        let mut committed = false;
+        let result = match &edit.original {
+            Some(old) => write_locked(&edit.path, old, &edit.contents, &mut committed),
+            None => create_document(dir, &edit.path, &edit.contents, &mut committed),
+        };
+        if let Err(err) = result {
+            for done in edits[..index + usize::from(committed)].iter().rev() {
+                done.revert().with_context(|| {
+                    format!(
+                        "{} 导入失败 ({err:#})，{} 回滚失败，请核对规则与备份",
+                        edit.path.display(),
+                        done.path.display()
+                    )
+                })?;
+            }
+            return Err(err.context(format!("导入失败，请核对 {}", edit.path.display())));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn import_reverts_first_file_when_second_backup_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let edits = ["communityRules.json".to_owned(), "x".repeat(240)].map(|name| {
+            let path = dir.join(name);
+            fs::write(&path, b"old").unwrap();
+            DocumentEdit {
+                path,
+                original: Some(b"old".to_vec()),
+                contents: b"new".to_vec(),
+            }
+        });
+        // Appending the backup suffix exceeds Linux NAME_MAX for the second file.
+        assert!(save_documents(dir, &edits).is_err());
+        assert!(!backup_files(&edits[0].path).unwrap().is_empty());
+        for edit in edits {
+            assert_eq!(fs::read(edit.path).unwrap(), b"old");
+        }
+    }
     #[test]
     fn backups_and_external_edit() {
         let dir = tempfile::tempdir().unwrap();

@@ -183,6 +183,74 @@ fn alias_and_dangling_link() {
     assert_eq!(g.run(&["scan"], 0)["mods"], 2);
 }
 #[test]
+fn scan_checks_profile_before_writing_xml() {
+    let g = Game::new();
+    g.setup();
+    let xml = g.0.path().join("config/modsconfig.xml");
+    let original = fs::read(&xml).unwrap();
+    g.run(&["scan", "--sort", "--write", "--profile", " "], 1);
+    assert_eq!(fs::read(&xml).unwrap(), original);
+    assert_eq!(g.run(&["backup", "list"], 0), serde_json::json!([]));
+    let scan = g.run(&["scan", "--sort", "--write", "--profile", "sorted"], 0);
+    assert_eq!(scan["written"], true);
+    assert_eq!(
+        g.run(&["profile", "diff", "sorted"], 0),
+        serde_json::json!([])
+    );
+}
+#[test]
+fn explicit_dependency_override_requires_non_strict_mode() {
+    let g = Game::new();
+    g.setup();
+    g.run(&["sort", "--write"], 0);
+    let xml = g.0.path().join("config/modsconfig.xml");
+    let sorted = fs::read(&xml).unwrap();
+    g.run(&["rules", "add-before", "demo.mod", "ludeon.rimworld"], 0);
+    assert_eq!(g.run(&["sort", "--strict", "--write"], 4)["written"], false);
+    assert_eq!(fs::read(&xml).unwrap(), sorted);
+    assert_eq!(g.run(&["sort", "--write"], 0)["active"][0], "demo.mod");
+}
+#[test]
+fn launch_rejects_mismatched_config_but_allows_offline_scan() {
+    let g = Game::new();
+    g.setup();
+    fs::create_dir(g.0.path().join("other")).unwrap();
+    fs::copy(
+        g.0.path().join("config/modsconfig.xml"),
+        g.0.path().join("other/ModsConfig.xml"),
+    )
+    .unwrap();
+    g.run(&["--config", "other/ModsConfig.xml", "doctor"], 1);
+    g.run(
+        &["--config", "other/ModsConfig.xml", "launch", "--dry-run"],
+        1,
+    );
+    g.run(&["--config", "other/ModsConfig.xml", "scan"], 0);
+}
+#[cfg(unix)]
+#[test]
+fn rule_import_preflights_both_files() {
+    let g = Game::new();
+    g.setup();
+    let root = g.0.path();
+    let dest = root.join("config/.rimcong");
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(root.join("communityRules.json"), r#"{"demo.mod":{}}"#).unwrap();
+    fs::write(root.join("userRules.json"), "{}").unwrap();
+    fs::write(dest.join("communityRules.json"), "{}").unwrap();
+    let user = dest.join("userRules.json");
+    std::os::unix::fs::symlink(root.join("userRules.json"), &user).unwrap();
+    g.run(&["rules", "import-rimsort", "."], 1);
+    assert_eq!(
+        fs::read_to_string(dest.join("communityRules.json")).unwrap(),
+        "{}"
+    );
+    fs::remove_file(&user).unwrap();
+    g.run(&["rules", "import-rimsort", "."], 0);
+    assert!(user.is_file());
+    assert!(g.run(&["rules", "list"], 0)["communityRules.json"]["demo.mod"].is_object());
+}
+#[test]
 fn strict_and_missing_config_restore() {
     let g = Game::new();
     g.setup();

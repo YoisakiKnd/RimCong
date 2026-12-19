@@ -40,6 +40,8 @@ pub struct ModRecord {
     pub id: PackageId,
     pub name: String,
     pub author: String,
+    #[serde(default)]
+    pub description: String,
     pub path: PathBuf,
     pub source: Source,
     pub supported: Vec<String>,
@@ -53,6 +55,29 @@ pub struct ModRecord {
     pub preview: Option<PathBuf>,
     #[serde(default)]
     pub published_file_id: Option<u64>,
+}
+impl ModRecord {
+    /// Official packages may omit the localized name in About.xml.
+    pub fn workshop_id(&self) -> Option<u64> {
+        self.published_file_id.filter(|v| *v > 0).or_else(|| {
+            if self.source == Source::Workshop {
+                self.path.file_name()?.to_str()?.parse().ok()
+            } else {
+                None
+            }
+        })
+    }
+    pub fn display_name(&self) -> &str {
+        if !self.name.trim().is_empty() {
+            return &self.name;
+        }
+        if self.source == Source::Official
+            && let Some(name) = self.path.file_name().and_then(|s| s.to_str())
+        {
+            return name;
+        }
+        self.id.as_str()
+    }
 }
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {

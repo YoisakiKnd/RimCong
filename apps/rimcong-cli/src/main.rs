@@ -93,7 +93,7 @@ fn run(o: &Options, cmd: Action) -> Result<Option<Output>> {
             } else {
                 Some(o.resolve(None).context(Usage)?)
             };
-            rimcong_tui::run(instance, o.no_color)?;
+            rimcong_tui::run(instance, o.no_color, o.strict)?;
             return Ok(None);
         }
         rest => {

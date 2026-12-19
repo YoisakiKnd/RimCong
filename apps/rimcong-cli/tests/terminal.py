@@ -13,7 +13,7 @@ import termios
 import time
 
 
-def smoke(binary, root, width, height):
+def smoke(binary, root, width, height, strict=False):
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / 'xdg'),
                TERM='xterm-256color', NO_COLOR='1')
     for key in ('RIMCONG_INSTANCE', 'DISPLAY', 'WAYLAND_DISPLAY'):
@@ -25,6 +25,8 @@ def smoke(binary, root, width, height):
         (about / 'About.xml').write_text(
             f'<ModMetaData><name>{name}</name><packageId>{package}</packageId></ModMetaData>',
             encoding='utf-8')
+    if strict:
+        (root / 'Mods/Broken').mkdir()
     xml = root / 'Config/ModsConfig.xml'
     xml.parent.mkdir()
     original = b'<ModsConfigData><activeMods><li>ludeon.rimworld</li></activeMods></ModsConfigData>'
@@ -34,7 +36,8 @@ def smoke(binary, root, width, height):
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', height, width, 0, 0))
         before = termios.tcgetattr(slave)
-        with subprocess.Popen(cmd + ['tui'], stdin=slave, stdout=slave, stderr=slave,
+        args = ['tui', '--strict'] if strict else ['tui']
+        with subprocess.Popen(cmd + args, stdin=slave, stdout=slave, stderr=slave,
                               env=env, cwd=root) as app:
             try:
                 output = bytearray()
@@ -44,12 +47,12 @@ def smoke(binary, root, width, height):
                         raise AssertionError(output[-512:])
                     if select.select([master], [], [], 0.1)[0]:
                         output.extend(os.read(master, 65536))
-                os.write(master, b' wq')
+                os.write(master, b'r wqy' if strict else b' wq')
                 while app.poll() is None:
                     if time.monotonic() > deadline:
                         raise TimeoutError('TUI did not exit')
                     if select.select([master], [], [], 0.1)[0]:
-                        os.read(master, 65536)
+                        output.extend(os.read(master, 65536))
                 assert app.returncode == 0
             finally:
                 if app.poll() is None:
@@ -58,6 +61,12 @@ def smoke(binary, root, width, height):
     finally:
         os.close(master)
         os.close(slave)
+    if strict:
+        assert xml.read_bytes() == original
+        assert not list((xml.parent / '.rimcong/backups').glob('*.bak'))
+        assert '严格模式拒绝写入'.encode() in re.sub(rb'\x1b\[[0-9;?]*[A-Za-z]', b'', output)
+        print('TUI strict mode after rescan, no XML changes or backups OK')
+        return
     assert b'demo.test' in xml.read_bytes()
     subprocess.run(cmd + ['backup', 'restore', 'latest', '--yes'], check=True, env=env, cwd=root)
     assert xml.read_bytes() == original
@@ -68,3 +77,5 @@ if __name__ == '__main__':
     for size in [(80, 24), (120, 36)]:
         with tempfile.TemporaryDirectory() as directory:
             smoke(Path(sys.argv[1]).resolve(), Path(directory), *size)
+    with tempfile.TemporaryDirectory() as directory:
+        smoke(Path(sys.argv[1]).resolve(), Path(directory), 120, 36, strict=True)
